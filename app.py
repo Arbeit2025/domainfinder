@@ -132,22 +132,79 @@ input, textarea, button { width:100%; padding:10px; font-size:1rem; border-radiu
 button { background:#2f6b45; color:#fff; border:0; cursor:pointer; margin-top:12px; }
 .note { background:#fff8e1; border:1px solid #e6d28a; border-radius:8px; padding:10px; font-size:.9rem; }
 pre { white-space: pre-wrap; word-break: break-all; background:#eef3ef; padding:12px; border-radius:8px; }
+.results { margin-top:12px; }
+.result { border:1px solid #d8e2da; border-radius:8px; padding:10px 12px; margin:8px 0; background:#fbfdfb; }
+.result .domain { font-weight:700; word-break: break-all; }
+.result .detail { font-size:.9rem; color:#44554a; margin-top:4px; }
+.badge { display:inline-block; font-size:.8rem; font-weight:700; padding:2px 10px; border-radius:999px; margin-left:8px; vertical-align:middle; }
+.badge.ok { background:#dff2e2; color:#1e6b34; }
+.badge.taken { background:#f6e3e3; color:#9c2b2b; }
+.badge.unknown { background:#fdf0d3; color:#8a6d1a; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.chip { width:auto; margin:0; padding:6px 12px; font-size:.9rem; background:#eef3ef; color:#1d2a22; border:1px solid #b9c8bc; border-radius:999px; cursor:pointer; word-break: break-all; }
+.chip:hover { background:#dff2e2; }
+.warn { background:#fdf0d3; border-radius:8px; padding:10px; font-size:.9rem; margin-top:8px; }
+.count { font-weight:600; }
+.hint { font-size:.85rem; color:#44554a; }
 """
 
 SCRIPT = """
-async function post(path, body, out) {
-  out.textContent = '調べています…';
-  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
-  const j = await r.json();
-  out.textContent = JSON.stringify(j, null, 2);
+const STATUS_LABEL = {
+  available_likely: ['空いてる可能性が高い', 'ok'],
+  taken: ['登録済み', 'taken'],
+  unknown: ['判定できませんでした', 'unknown']
+};
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
-document.getElementById('gen').addEventListener('click', () => {
-  const kw = document.getElementById('kw').value;
-  post('/api/generate', {keyword: kw}, document.getElementById('genout'));
+async function post(path, body) {
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  return await r.json();
+}
+document.getElementById('gen').addEventListener('click', async () => {
+  const out = document.getElementById('genout');
+  out.innerHTML = '<p class="hint">候補を作っています…</p>';
+  try {
+    const j = await post('/api/generate', {keyword: document.getElementById('kw').value});
+    if (j.error) { out.innerHTML = '<div class="warn">' + esc(j.error) + '</div>'; return; }
+    const list = j.candidates || [];
+    let h = '<p class="count">候補が ' + list.length + ' 件できました</p>';
+    h += '<p class="hint">候補を押すと、下の「ドメインの空きを調べる」欄に追加されます。</p><div class="chips">';
+    list.forEach(d => { h += '<button type="button" class="chip">' + esc(d) + '</button>'; });
+    h += '</div>';
+    out.innerHTML = h;
+    out.querySelectorAll('.chip').forEach(chip => chip.addEventListener('click', () => {
+      const ta = document.getElementById('domains');
+      ta.value = (ta.value.trim() ? ta.value.trim() + '\\n' : '') + chip.textContent;
+      ta.focus();
+    }));
+  } catch (e) {
+    out.innerHTML = '<div class="warn">通信に失敗しました。時間をおいてもう一度お試しください。</div>';
+  }
 });
-document.getElementById('chk').addEventListener('click', () => {
-  const v = document.getElementById('domains').value;
-  post('/api/check', {domains: v}, document.getElementById('chkout'));
+document.getElementById('chk').addEventListener('click', async () => {
+  const out = document.getElementById('chkout');
+  out.innerHTML = '<p class="hint">調べています…（件数が多いと少し時間がかかります）</p>';
+  try {
+    const j = await post('/api/check', {domains: document.getElementById('domains').value});
+    if (j.error) { out.innerHTML = '<div class="warn">' + esc(j.error) + '</div>'; return; }
+    let h = '';
+    (j.results || []).forEach(res => {
+      const st = STATUS_LABEL[res.status] || STATUS_LABEL.unknown;
+      h += '<div class="result"><span class="domain">' + esc(res.domain) + '</span>'
+         + '<span class="badge ' + st[1] + '">' + st[0] + '</span>'
+         + '<div class="detail">' + esc(res.detail) + '／' + esc(res.dns) + '</div></div>';
+    });
+    if ((j.invalid || []).length) {
+      h += '<div class="warn">形式が正しくないため調べられませんでした：' + j.invalid.map(esc).join('、') + '</div>';
+    }
+    if (!(j.results || []).length && !(j.invalid || []).length) {
+      h = '<p class="hint">結果がありませんでした。ドメインを入力してください。</p>';
+    }
+    out.innerHTML = h;
+  } catch (e) {
+    out.innerHTML = '<div class="warn">通信に失敗しました。時間をおいてもう一度お試しください。</div>';
+  }
 });
 """
 
@@ -162,11 +219,11 @@ HTML = """<!doctype html>
 <section class="card"><h2>キーワードから候補を作る</h2>
 <label for="kw">キーワード（英小文字・数字・ハイフン）</label>
 <input id="kw" placeholder="例: sakuracafe">
-<button id="gen">候補を生成する</button><pre id="genout"></pre></section>
+<button id="gen">候補を生成する</button><div id="genout" class="results"></div></section>
 <section class="card"><h2>ドメインの空きを調べる</h2>
 <label for="domains">ドメイン（複数行・カンマ区切り可、最大50件）</label>
 <textarea id="domains" rows="5" placeholder="example.com&#10;my-new-idea-12345.com"></textarea>
-<button id="chk">チェックする</button><pre id="chkout"></pre></section>
+<button id="chk">チェックする</button><div id="chkout" class="results"></div></section>
 </main><script>{{ script|safe }}</script></body></html>
 """
 
